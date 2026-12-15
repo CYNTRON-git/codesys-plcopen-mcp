@@ -38,3 +38,5 @@ This spawns the actual server with the synthetic examples, negotiates the protoc
 4. Address review feedback in the same branch. Leave approval and merge to the upstream maintainers after review and checks pass.
 
 See [publication terms](NOTICE.md#publication-terms). A public GitHub fork workflow is not an open-source license.
+
+Maintainer PR descriptions and GitHub review/status comments start in Russian and include an equivalent English translation inside a collapsed `<details><summary>English translation</summary>` block.
