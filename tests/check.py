@@ -122,6 +122,84 @@ class Project(unittest.TestCase):
         self.assertEqual({row["change"] for row in out["items"]}, {"changed"})
         self.assertEqual(out, server.call(self.snap, "codesys_diff", args))
 
+    def test_review_pou_component_classification_and_digest_contract(self):
+        body_edit = (b"Source.Samples[0]", b"Source.Samples[3]")
+        interface_edit = (
+            b'<variable name="Value"><type><INT/></type></variable>',
+            b'<variable name="Value"><type><DINT/></type></variable>',
+        )
+        other_edit = (b'pouType="functionBlock"', b'pouType="functionBlock" globalId="fixture-id"')
+        before = self.snap["A"].rows["pou:sample"]
+        for edits, classification in (
+            ((body_edit,), "body_only"),
+            ((interface_edit,), "interface_only"),
+            ((other_edit,), "other_only"),
+            ((body_edit, interface_edit), "body_and_interface"),
+            ((body_edit, other_edit), "body_and_other"),
+            ((interface_edit, other_edit), "interface_and_other"),
+            ((body_edit, interface_edit, other_edit), "body_interface_and_other"),
+        ):
+            with self.subTest(classification=classification):
+                xml = V1
+                for old, new in edits:
+                    self.assertEqual(xml.count(old), 1)
+                    xml = xml.replace(old, new)
+                snaps = {"A": self.snap["A"], "B": index(xml)}
+                after = snaps["B"].rows["pou:sample"]
+                self.assertNotEqual(before["declaration_sha256"], after["declaration_sha256"])
+                self.assertEqual(before["body_sha256"] != after["body_sha256"], body_edit in edits)
+                self.assertEqual(
+                    before["interface_sha256"] != after["interface_sha256"], interface_edit in edits
+                )
+                out = server.call(snaps, "codesys_review", {"before": "A", "after": "B"})
+                self.assertEqual(out["comparison_status"], "SUPPORTED_ONLY")
+                self.assertEqual(out["indexed_total"], 2 if interface_edit in edits else 1)
+                self.assertEqual(out["indexed_counts"]["pou"], {"added": 0, "removed": 0, "changed": 1})
+                self.assertEqual(out["indexed_modified_pou_counts"][classification], 1)
+                self.assertEqual(sum(out["indexed_modified_pou_counts"].values()), 1)
+                self.assertNotIn("fixture-id", json.dumps(out))
+                self.assertNotIn("items", out)
+
+    def test_review_missing_interface_and_whole_node_only_change(self):
+        start = V1.index(b"<interface>")
+        end = V1.index(b"</interface>") + len(b"</interface>")
+        without_interface = index(V1[:start] + V1[end:])
+        self.assertIsNone(without_interface.rows["pou:sample"]["interface_sha256"])
+        data = {"A": self.snap["A"], "B": without_interface}
+        args = {"before": "A", "after": "B"}
+        out = server.call(data, "codesys_review", args)
+        self.assertEqual(out["indexed_modified_pou_counts"]["interface_only"], 1)
+        self.assertEqual(out["indexed_total"], 3)
+        self.assertEqual(out["indexed_counts"]["variable"]["removed"], 2)
+
+        # Only change the whitespace between explicit groups, not their subtrees.
+        formatting = index(V1.replace(b"</interface>\n", b"</interface>\n\n"))
+        changed = server.call({"A": self.snap["A"], "B": formatting}, "codesys_review", args)
+        self.assertEqual(changed["indexed_modified_pou_counts"]["other_only"], 1)
+
+    def test_review_counts_renames_and_empty_or_metadata_only_comparisons(self):
+        def review_with(after):
+            return server.call({"a": self.snap["A"], "b": after}, "codesys_review", {"before": "a", "after": "b"})
+
+        identical = review_with(self.snap["A"])
+        self.assertTrue(identical["bytes_equal"])
+        self.assertEqual(identical["indexed_total"], 0)
+
+        metadata_only = review_with(index(V1.replace(b'name="Demo"', b'name="AnotherDemo"')))
+        self.assertFalse(metadata_only["bytes_equal"])
+        self.assertEqual(metadata_only["total"], 0)
+        self.assertEqual(sum(metadata_only["indexed_modified_pou_counts"].values()), 0)
+
+        commented = review_with(index(V1.replace(b"<interface>", b"<interface><!--fixture-->", 1)))
+        self.assertFalse(commented["bytes_equal"])
+        self.assertEqual(commented["indexed_total"], 0)
+
+        renamed = review_with(index(V1.replace(b'name="Sample"', b'name="OtherSample"')))
+        self.assertEqual(renamed["indexed_counts"]["pou"], {"added": 1, "removed": 1, "changed": 0})
+        self.assertEqual(renamed["indexed_counts"]["variable"], {"added": 2, "removed": 2, "changed": 0})
+        self.assertEqual(renamed["indexed_total"], 6)
+        self.assertEqual(sum(renamed["indexed_modified_pou_counts"].values()), 0)
+
     def test_removed_added(self):
         snap = {"a": index(V1), "b": index(V1.replace(b'="Value"', b'="Reading"'))}
         out = server.call(

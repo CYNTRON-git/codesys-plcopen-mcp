@@ -202,12 +202,14 @@ def fingerprint(node):
 class Snapshot:
     info: dict
     rows: dict
+    pou_remainders: dict
 
 
 class Index:
     def __init__(self, root):
         self.ns = root.tag[: -len("project")]
         self.rows = {}
+        self.pou_remainders = {}
         self.warnings = set()
         self.seen = set()
         self.unnamed = {}
@@ -284,6 +286,22 @@ class Index:
                 declaration_sha256=fingerprint(var),
             )
 
+    def pou_remainder(self, node):
+        """Hash opaque POU attributes and direct content outside body/interface."""
+        def significant(text):
+            return text if text and text.strip() else None
+
+        h = hashlib.sha256()
+        h.update(canonical([node.tag, node.attrib, significant(node.text)]).encode())
+        for child in node:
+            tail = significant(child.tail)
+            if self.tag(child) in {"body", "interface"}:
+                if tail is not None:
+                    h.update(canonical(["text", tail]).encode())
+            else:
+                h.update(canonical(["child", fingerprint(child), tail]).encode())
+        return h.hexdigest()
+
     def pou(self, node):
         key = "pou:" + identifier(node)
         interface = self.one(node, "interface")
@@ -318,8 +336,10 @@ class Index:
             return_type=result,
             languages=languages,
             body_sha256=sha(canonical(digests).encode()) if bodies else None,
+            interface_sha256=fingerprint(interface) if interface is not None else None,
             declaration_sha256=fingerprint(node),
         )
+        self.pou_remainders[key.casefold()] = self.pou_remainder(node)
 
     def declaration(self, item, owner="project"):
         self.seen.add(item)
@@ -471,7 +491,11 @@ class Index:
             for k in keys:
                 if elem.get(k):
                     info[k] = label(elem.get(k))
-        return Snapshot(MappingProxyType(info), MappingProxyType(self.rows))
+        return Snapshot(
+            MappingProxyType(info),
+            MappingProxyType(self.rows),
+            MappingProxyType(self.pou_remainders),
+        )
 
 
 def load(root, shares):
