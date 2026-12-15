@@ -30,7 +30,7 @@ VAR_GROUPS = {
     "accessVars",
 }
 SECTIONS = ("pou", "variable", "type", "field", "member", "global")
-PROFILE = "tc6-outline-v1"
+PROFILE = "tc6-outline-v2"
 CODESYS_3S_ENVELOPE = "http://www.3s-software.com/plcopenxml/"
 INCOMPLETE_DECLARATIONS = frozenset({
     "anonymous_global_ordinal",
@@ -331,7 +331,10 @@ class Index:
             self.add(key, "type", type=desc, declaration_sha256=fingerprint(item))
         elif self.tag(item) == "globalVars":
             if item.get("name"):
-                key = "global:" + identifier(item)
+                name = identifier(item)
+                # Retain the original key for project-level lists. Other
+                # lists with the same name are distinct across owner paths.
+                key = f"global:{name}" if owner == "project" else f"global:/{owner}/gvl:{name}"
             else:
                 self.warnings.add("anonymous_global_ordinal")
                 self.unnamed[owner] = self.unnamed.get(owner, 0) + 1

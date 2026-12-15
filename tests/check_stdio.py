@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "examples"
+SCOPED_GVL = ROOT / "tests" / "fixtures" / "scoped-gvl.xml"
 COMMAND = [sys.executable, "-IB", str(ROOT / "codesys_mcp.py")]
 
 
@@ -151,6 +152,97 @@ class StdioProcess(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"file_or_stream_unavailable\n")
+
+    def test_named_globals_keep_their_owner_and_compare_locally(self):
+        # The same list and member names appear in six distinct scopes.
+        scope_to_type = {
+            "global:Flags": ("project", "UINT"),
+            "global:/application:OfflineApp/gvl:Flags": ("application:OfflineApp", "REAL"),
+            "global:/configuration:Main/gvl:Flags": ("configuration:Main", "LREAL"),
+            "global:/configuration:Main/resource:A/gvl:Flags": ("configuration:Main/resource:A", "BOOL"),
+            "global:/configuration:Main/resource:B/gvl:Flags": ("configuration:Main/resource:B", "INT"),
+            "global:/configuration:Reserve/resource:A/gvl:Flags": ("configuration:Reserve/resource:A", "BYTE"),
+        }
+        baseline = SCOPED_GVL.read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "before.xml").write_bytes(baseline)
+            (root / "after.xml").write_bytes(baseline.replace(b"<INT/>", b"<DINT/>"))
+            (root / "vendor.xml").write_bytes(baseline.replace(b"<BYTE/>", b"<WORD/>"))
+            (root / "moved.xml").write_bytes(baseline.replace(b'<resource name="B">', b'<resource name="C">'))
+            shares = ("A=before.xml", "B=after.xml", "V=vendor.xml", "C=moved.xml")
+            replies = self.invoke(
+                [
+                    init(), READY, call(2, "codesys_catalog"),
+                    call(3, "codesys_outline", {"project": "A", "section": "global"}),
+                    call(4, "codesys_outline", {"project": "A", "section": "variable"}),
+                    call(5, "codesys_diff", {"before": "A", "after": "B"}),
+                    call(6, "codesys_diff", {"before": "A", "after": "V"}),
+                    call(7, "codesys_diff", {"before": "A", "after": "C"}),
+                ],
+                root,
+                shares,
+            )
+        catalog = self.tool_payload(replies[1])
+        self.assertEqual(catalog["profile"], "tc6-outline-v2")
+        self.assertEqual(catalog["projects"][0]["declaration_coverage"], "SUPPORTED_ONLY")
+        self.assertIn("vendor_declaration_envelope", catalog["projects"][0]["warnings"])
+        self.assertIn("vendor_application_envelope", catalog["projects"][0]["warnings"])
+        groups = self.tool_payload(replies[2])
+        variables = self.tool_payload(replies[3])
+        self.assertEqual(groups["total"], 6)
+        self.assertEqual(variables["total"], 6)
+        self.assertEqual({row["key"]: row["owner"] for row in groups["items"]},
+                         {key: pair[0] for key, pair in scope_to_type.items()})
+        self.assertEqual({row["key"]: row["type"] for row in variables["items"]},
+                         {key + "/globalVars:Signal": pair[1] for key, pair in scope_to_type.items()})
+        for reply, key, old, new in (
+            (replies[4], "global:/configuration:Main/resource:B/gvl:Flags", "INT", "DINT"),
+            (replies[5], "global:/configuration:Reserve/resource:A/gvl:Flags", "BYTE", "WORD"),
+        ):
+            delta = self.tool_payload(reply)
+            self.assertEqual(delta["comparison_status"], "SUPPORTED_ONLY")
+            self.assertEqual(delta["total"], 2)
+            by_key = {row["after"]["key"]: row for row in delta["items"]}
+            var = key + "/globalVars:Signal"
+            self.assertEqual(set(by_key), {key, var})
+            self.assertEqual({row["change"] for row in by_key.values()}, {"changed"})
+            self.assertEqual(by_key[var]["before"]["type"], old)
+            self.assertEqual(by_key[var]["after"]["type"], new)
+
+        moved = self.tool_payload(replies[6])
+        old = "global:/configuration:Main/resource:B/gvl:Flags"
+        new = "global:/configuration:Main/resource:C/gvl:Flags"
+        self.assertEqual(moved["total"], 4)
+        self.assertEqual(
+            {(row["change"], (row["after"] or row["before"])["key"]) for row in moved["items"]},
+            {("removed", old), ("removed", old + "/globalVars:Signal"),
+             ("added", new), ("added", new + "/globalVars:Signal")},
+        )
+
+    def test_true_duplicates_in_one_gvl_scope_still_reject_startup(self):
+        baseline = SCOPED_GVL.read_bytes()
+        anchor = b"        </resource>"
+        group = b'<globalVars name="fLaGs"><variable name="Other"><type><LWORD/></type></variable></globalVars>'
+        vendor_duplicate = (
+            b'<addData><data name="http://www.3s-software.com/plcopenxml/globalvars" '
+            b'handleUnknown="implementation">' + group + b'</data></addData>'
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for duplication in (group, vendor_duplicate):
+                with self.subTest(vendor=duplication is vendor_duplicate):
+                    (root / "duplicate.xml").write_bytes(baseline.replace(anchor, duplication + anchor, 1))
+                    result = subprocess.run(
+                        serve_cmd(root, ("D=duplicate.xml",)),
+                        input=init() + READY + call(2, "codesys_catalog"),
+                        capture_output=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr, b"ambiguous_symbol\n")
 
     def test_snapshot_is_unchanged_until_process_restarts(self):
         with tempfile.TemporaryDirectory() as temporary:
