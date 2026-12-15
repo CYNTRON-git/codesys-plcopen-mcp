@@ -32,12 +32,13 @@ async def run():
     ):
         info = await client.initialize()
         tools = (await client.list_tools()).tools
-        if len(tools) != 3 or not all(t.annotations.readOnlyHint for t in tools):
+        if len(tools) != 4 or not all(t.annotations.readOnlyHint for t in tools):
             raise RuntimeError("Unexpected contract")
         for name, args, expected in (
             ("codesys_catalog", {}, None),
             ("codesys_outline", {"project": "A"}, 6),
             ("codesys_diff", {"before": "A", "after": "B"}, 4),
+            ("codesys_review", {"before": "A", "after": "B"}, 4),
         ):
             answer = await client.call_tool(name, args)
             if answer.isError or json.loads(answer.content[0].text).get("total") != expected:
@@ -49,7 +50,7 @@ async def run():
             "PASS SDK",
             version("mcp"),
             info.protocolVersion,
-            "3 tools, 3 valid calls, 1 rejection",
+            "4 tools, 4 valid calls, 1 rejection",
         )
 
 

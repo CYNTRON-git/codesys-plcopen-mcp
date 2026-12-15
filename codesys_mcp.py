@@ -22,9 +22,9 @@ PAGE = {
 }
 
 
-def tool(name, description, aliases):
+def tool(name, description, aliases, *, paged=False):
     properties = {k: ALIAS for k in aliases}
-    if aliases:
+    if paged:
         properties.update(PAGE)
     return {
         "name": name,
@@ -54,14 +54,32 @@ TOOLS = [
         "codesys_outline",
         "Page through declaration signatures by project alias. No ST source.",
         ["project"],
+        paged=True,
     ),
     tool(
         "codesys_diff",
         "Compare two aliases, returning added/removed/changed symbols. Not a compile or runtime test.",
         ["before", "after"],
+        paged=True,
+    ),
+    tool(
+        "codesys_review",
+        "Summarize indexed changes between two aliases by kind and POU fingerprint component. Source only.",
+        ["before", "after"],
     ),
 ]
 SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS}
+CHANGES = ("added", "removed", "changed")
+POU_COMPONENTS = {
+    # signature: changed body, explicit interface, remainder
+    (True, False, False): "body_only",
+    (False, True, False): "interface_only",
+    (False, False, True): "other_only",
+    (True, True, False): "body_and_interface",
+    (True, False, True): "body_and_other",
+    (False, True, True): "interface_and_other",
+    (True, True, True): "body_interface_and_other",
+}
 
 
 def compare(a, b):
@@ -70,6 +88,38 @@ def compare(a, b):
         if old != new:
             operation = "added" if old is None else "removed" if new is None else "changed"
             yield {"kind": (new or old)["kind"], "change": operation, "before": old, "after": new}
+
+
+def review(a, b, complete, rows):
+    counts = {kind: dict.fromkeys(CHANGES, 0) for kind in SECTIONS}
+    pou_counts = dict.fromkeys(POU_COMPONENTS.values(), 0)
+    total = 0
+    for row in rows:
+        kind, operation = row["kind"], row["change"]
+        counts[kind][operation] += 1
+        total += 1
+        if kind == "pou" and operation == "changed":
+            old, new = row["before"], row["after"]
+            key = old["key"].casefold()
+            signature = (
+                old["body_sha256"] != new["body_sha256"],
+                old["interface_sha256"] != new["interface_sha256"],
+                a.pou_remainders[key] != b.pou_remainders[key],
+            )
+            # Whole-node-only differences, such as a changed layout between
+            # explicit children, are still counted; don't infer a body edit.
+            pou_counts[POU_COMPONENTS.get(signature, "other_only")] += 1
+    return {
+        "total": total if complete else None,
+        "indexed_total": total,
+        "indexed_counts": counts,
+        "indexed_modified_pou_counts": pou_counts,
+        "review_note": (
+            "Counts describe indexed XML only, not project behavior or release readiness."
+            if complete else
+            "Coverage is incomplete. Counts describe indexed rows; apparent additions or removals may reflect omissions."
+        ),
+    }
 
 
 def call(snapshots, name, args):
@@ -110,6 +160,8 @@ def call(snapshots, name, args):
         )
         out["comparison_status"] = "SUPPORTED_ONLY" if comparison_complete else "INCOMPLETE"
         rows = compare(a, b)
+        if name == "codesys_review":
+            return {**out, **review(a, b, comparison_complete, rows)}
     selected = [r for r in rows if section is None or r["kind"] == section]
     out["total"] = len(selected)
     page = []

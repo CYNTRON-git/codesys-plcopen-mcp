@@ -87,7 +87,10 @@ class StdioProcess(unittest.TestCase):
         self.assertEqual(replies[0]["error"]["code"], -32002)
         self.assertEqual(replies[1]["result"]["protocolVersion"], "2025-11-25")
         tools = replies[2]["result"]["tools"]
-        self.assertEqual([x["name"] for x in tools], ["codesys_catalog", "codesys_outline", "codesys_diff"])
+        self.assertEqual(
+            [x["name"] for x in tools],
+            ["codesys_catalog", "codesys_outline", "codesys_diff", "codesys_review"],
+        )
         for tool in tools:
             self.assertTrue(tool["annotations"]["readOnlyHint"])
             self.assertFalse(tool["annotations"]["destructiveHint"])
@@ -110,6 +113,52 @@ class StdioProcess(unittest.TestCase):
         self.assertEqual(sample["after"]["type"], "ARRAY[0..7] OF DINT")
         output = json.dumps(replies)
         for disallowed in ("Value :=", "v1.xml", "v2.xml", str(ROOT)):
+            self.assertNotIn(disallowed, output)
+
+    def test_review_is_bounded_and_only_accepts_two_shared_aliases(self):
+        root = ROOT / "tests" / "fixtures"
+        shares = ("A=vendor-app-v1.xml", "B=vendor-app-v2.xml", "X=vendor-app-unrecognized.xml")
+        params = {"before": "A", "after": "B"}
+        replies = self.invoke(
+            [
+                init(), READY, frame("tools/list", 2),
+                call(3, "codesys_review", params),
+                call(4, "codesys_review", params),
+                call(5, "codesys_review", {"before": "X", "after": "B"}),
+                call(6, "codesys_review", {"before": "X", "after": "X"}),
+                call(7, "codesys_review", {"before": "A", "after": "missing"}),
+                call(8, "codesys_review", {**params, "section": "pou"}),
+                call(9, "codesys_review", {**params, "offset": 0}),
+                call(10, "codesys_review", {**params, "path": str(root)}),
+                call(11, "codesys_review", {"before": "A"}),
+            ],
+            root,
+            shares,
+        )
+        review_tool = next(t for t in replies[1]["result"]["tools"] if t["name"] == "codesys_review")
+        self.assertEqual(set(review_tool["inputSchema"]["properties"]), {"before", "after"})
+        out = self.tool_payload(replies[2])
+        self.assertEqual(out, self.tool_payload(replies[3]))
+        self.assertEqual(out["indexed_total"], 2)
+        self.assertEqual(out["indexed_modified_pou_counts"]["body_and_interface"], 1)
+        self.assertEqual(out["comparison_status"], "SUPPORTED_ONLY")
+        self.assertEqual(set(out["indexed_counts"]), {"pou", "variable", "type", "field", "member", "global"})
+        limited = self.tool_payload(replies[4])
+        self.assertEqual(limited["comparison_status"], "INCOMPLETE")
+        self.assertIsNone(limited["total"])
+        self.assertEqual(limited["indexed_total"], 6)
+        self.assertEqual(limited["indexed_counts"]["pou"]["added"], 1)
+        self.assertIn("may reflect omissions", limited["review_note"])
+        self.assertIn("nonstandard_declarations_omitted", limited["before"]["warnings"])
+        empty_limited = self.tool_payload(replies[5])
+        self.assertTrue(empty_limited["bytes_equal"])
+        self.assertEqual(empty_limited["indexed_total"], 0)
+        self.assertIsNone(empty_limited["total"])
+        for response, code in zip(replies[6:], ("unknown_project",) + ("invalid_arguments",) * 4, strict=True):
+            self.assertTrue(response["result"]["isError"])
+            self.assertEqual(response["result"]["content"][0]["text"], code)
+        output = json.dumps(replies)
+        for disallowed in ("Count :=", "vendor-app-v1.xml", str(root)):
             self.assertNotIn(disallowed, output)
 
     def test_version_negotiation(self):

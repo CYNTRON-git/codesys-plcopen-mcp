@@ -45,6 +45,7 @@ codex mcp list
 | `codesys_catalog` | Доступные экспорты и полноту их разбора | Без параметров |
 | `codesys_outline` | POU, переменные, типы, поля, члены перечислений и глобальные списки | `project` |
 | `codesys_diff` | Добавленные, удалённые и изменённые декларации | `before`, `after` |
+| `codesys_review` | Сводка по изменениям, полноте экспорта и отпечаткам POU без выдачи строк | `before`, `after` |
 
 Для списка и сравнения доступны фильтры и разбиение на страницы. Это **частичный структурный индекс**: прежде чем делать выводы, проверьте объём экспорта, полноту разбора и предупреждения. Совпадение индексов не гарантирует, что нативные проекты ведут себя одинаково. Если изменилось только тело POU, могут поменяться оба отпечатка POU. Для вывода об интерфейсе сверяйте объявления переменных и тип результата.
 
@@ -67,7 +68,8 @@ codex mcp list
 | Проверка | Проверки структуры на уровне экспорта; для включённых тестов CODESYS не нужен |
 
 - [Как экспортировать и сравнивать одинаковые части проекта](docs/workflow.md)
-- [Подключение MCP-клиентов](docs/clients.md)
+- [Подключение MCP-клиентов](docs/clients.md), в том числе [Claude Code](docs/clients.md#claude-code)
+- [Сравнение подходов: PLCopen MCP, Toolkit и официальный CODESYS MCP](docs/ide-tooling.md)
 - [Справочник CLI и инструментов MCP](docs/commands.md)
 - [Безопасность и границы доступа](SECURITY.md)
 - [Как прислать правки через Pull Request](CONTRIBUTING.md) · [Инструкции для ИИ-агентов](AGENTS.md)
@@ -79,6 +81,7 @@ codex mcp list
 python3 -IB tests/check.py
 python3 -IB tests/check_vendor_application.py
 python3 -IB tests/check_stdio.py
+python3 -IB tests/check_client_example.py
 ```
 
 Тесты используют синтетические примеры и запускают реальный процесс MCP через stdio. IDE, сеть и ПЛК не нужны. [Дополнительная проверка через Python MCP SDK](CONTRIBUTING.md#optional-client-check) использует тот же способ запуска.
@@ -131,6 +134,7 @@ Use absolute paths so the host can start the server from another directory. To d
 | `codesys_catalog` | Which snapshots were shared, and what did the parser recognize? | No arguments |
 | `codesys_outline` | What POUs, variables, data types, fields, enum members, or globals were indexed? | `project` |
 | `codesys_diff` | Which indexed declarations were added, removed, or changed? | `before`, `after` |
+| `codesys_review` | What changed in aggregate, how complete is the comparison, and which POU fingerprints changed? | `before`, `after` |
 
 Both outline and diff support filters and paging. The result is a **partial structural index**. Always check the export scope, coverage, and warnings before interpreting the result. Unchanged indexed declarations do not imply that two native projects or their behavior are identical. A body-only edit can change both POU fingerprints. Check variable declarations and the return type before reporting an interface change.
 
@@ -153,7 +157,8 @@ Both outline and diff support filters and paging. The result is a **partial stru
 | Evidence | Source-level tooling; no dependency on CODESYS software to run the included tests |
 
 - [Export and compare like-for-like revisions](docs/workflow.md)
-- [Install and configure an MCP client](docs/clients.md)
+- [Install and configure an MCP client](docs/clients.md), including [Claude Code](docs/clients.md#claude-code)
+- [Compare the offline approach with Toolkit and official CODESYS MCP](docs/ide-tooling.md)
 - [CLI and tool reference](docs/commands.md)
 - [Security and trust boundaries](SECURITY.md)
 - [Contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md)
@@ -165,6 +170,7 @@ Both outline and diff support filters and paging. The result is a **partial stru
 python3 -IB tests/check.py
 python3 -IB tests/check_vendor_application.py
 python3 -IB tests/check_stdio.py
+python3 -IB tests/check_client_example.py
 ```
 
 The test files use synthetic data, start the actual stdio process, and require no IDE, network, or PLC. An [optional Python MCP SDK check](CONTRIBUTING.md#optional-client-check) runs against the same entry point.
