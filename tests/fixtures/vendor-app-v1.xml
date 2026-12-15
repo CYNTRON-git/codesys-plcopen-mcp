@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <fileHeader companyName="Example" productName="Simulated CODESYS" productVersion="3.5" creationDateTime="2026-01-01T00:00:00"/>
+  <contentHeader name="Synthetic" modificationDateTime="2026-01-01T00:00:00"/>
+  <types><dataTypes/><pous/></types>
+  <instances><configurations/></instances>
+  <addData>
+    <data name="http://www.3s-software.com/plcopenxml/application" handleUnknown="implementation">
+      <resource name="Application">
+        <globalVars name="Flags">
+          <variable name="Keep">
+            <type>
+              <BOOL/>
+            </type>
+          </variable>
+          <variable name="Limit"><type><INT/></type></variable>
+          <addData>
+            <data name="http://www.3s-software.com/plcopenxml/mixedattrsvarlist" handleUnknown="implementation">
+              <MixedAttrsVarList>
+                <globalVars name="Flags" retain="true"><variable name="Keep"><type><BOOL/></type></variable></globalVars>
+                <globalVars name="Flags" constant="true"><variable name="Limit"><type><INT/></type></variable></globalVars>
+              </MixedAttrsVarList>
+            </data>
+          </addData>
+        </globalVars>
+        <addData>
+          <data name="http://www.3s-software.com/plcopenxml/pou" handleUnknown="implementation">
+            <pou name="Probe" pouType="program"><interface><localVars><variable name="Count"><type><INT/></type></variable></localVars></interface><body><ST><p xmlns="http://www.w3.org/1999/xhtml">Count := 7;</p></ST></body></pou>
+          </data>
+          <data name="http://www.3s-software.com/plcopenxml/datatype" handleUnknown="implementation">
+            <dataType name="Rate"><baseType><INT/></baseType></dataType>
+          </data>
+        </addData>
+      </resource>
+    </data>
+  </addData>
+</project>

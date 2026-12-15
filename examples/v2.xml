@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0201">
+  <fileHeader companyName="Example" productName="Simulated CODESYS" productVersion="3.5" creationDateTime="2026-01-01T00:00:00"/>
+  <contentHeader name="Demo" version="2">
+    <coordinateInfo><fbd><scaling x="1" y="1"/></fbd><ld><scaling x="1" y="1"/></ld><sfc><scaling x="1" y="1"/></sfc></coordinateInfo>
+  </contentHeader>
+  <types>
+    <dataTypes>
+      <dataType name="Meter">
+        <baseType><struct>
+          <variable name="Samples"><type><array><dimension lower="0" upper="7"/><baseType><DINT/></baseType></array></type></variable>
+          <variable name="Valid"><type><BOOL/></type></variable>
+        </struct></baseType>
+      </dataType>
+    </dataTypes>
+    <pous>
+      <pou name="Sample" pouType="functionBlock">
+        <interface>
+          <inputVars><variable name="Source"><type><derived name="Meter"/></type></variable></inputVars>
+          <outputVars><variable name="Value"><type><DINT/></type></variable></outputVars>
+        </interface>
+        <body><ST><xhtml xmlns="http://www.w3.org/1999/xhtml">Value := Source.Samples[1];</xhtml></ST></body>
+      </pou>
+    </pous>
+  </types>
+  <instances><configurations/></instances>
+</project>
