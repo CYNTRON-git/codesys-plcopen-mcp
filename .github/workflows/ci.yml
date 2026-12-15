@@ -31,3 +31,5 @@ jobs:
         run: python -IB tests/check_vendor_application.py
       - name: Actual server subprocess tests
         run: python -IB tests/check_stdio.py -v
+      - name: Verify documented MCP client example against the real server
+        run: python -IB tests/check_client_example.py

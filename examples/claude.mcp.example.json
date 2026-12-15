@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "codesys-plcopen": {
+      "type": "stdio",
+      "command": "/absolute/path/to/python3",
+      "args": [
+        "-IB",
+        "/absolute/path/to/codesys-plcopen-mcp/codesys_mcp.py",
+        "--root",
+        "/absolute/path/to/codesys-plcopen-mcp/examples",
+        "--share",
+        "A=v1.xml",
+        "--share",
+        "B=v2.xml",
+        "--serve"
+      ]
+    }
+  }
+}
