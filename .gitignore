@@ -21,6 +21,7 @@ __pycache__/
 !tests/fixtures/vendor-app-v2.xml
 !tests/fixtures/vendor-app-conflict.xml
 !tests/fixtures/vendor-app-unrecognized.xml
+!tests/fixtures/scoped-gvl.xml
 .vscode/mcp.json
 .claude/
 .codex/

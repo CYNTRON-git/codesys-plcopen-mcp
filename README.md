@@ -1,10 +1,96 @@
 # CODESYS PLCopen MCP
 
+**Проверяйте изменения в проектах CODESYS до подключения к контроллеру.**
+
+Сравните два экспорта CODESYS 3.5 в формате PLCopen XML из терминала или MCP-клиента. Сервер показывает изменения в типах, переменных и блоках программы (POU). Изменения тела POU видны по отпечатку, без передачи исходного кода ST в ответе.
+
+`локальный stdio` · `только чтение` · `стандартная библиотека Python` · [Условия публикации](NOTICE.md#publication-terms)
+
+```mermaid
+flowchart LR
+    A["CODESYS 3.5"] -->|"Ручной экспорт PLCopen XML"| B["Выбранные XML-файлы"]
+    B -->|"Загрузка при запуске"| C["Локальный индекс деклараций"]
+    C -->|"stdio"| D["MCP-клиент"]
+    C -->|"Команда → JSON"| E["Терминал"]
+```
+
+## Быстрый старт
+
+Из корня репозитория выполните команду. Нужен обновлённый CPython для macOS или Linux. Сторонние пакеты не нужны, примеры не содержат реальных проектов.
+
+```sh
+python3 -IB codesys_mcp.py --root examples --share A=v1.xml --share B=v2.xml \
+  --call codesys_diff --arguments '{"before":"A","after":"B"}'
+```
+
+Ожидаются четыре изменённые строки: тип `Meter`, его поле `Samples`, функциональный блок `Sample` и его выход `Value`. Например, `Samples` меняется с `ARRAY[0..3] OF INT` на `ARRAY[0..7] OF DINT`. Изменение поля может отразиться и в строке всего типа: это не две отдельные ошибки.
+
+## Подключение к MCP-клиенту
+
+Клиент запускает сервер с `--serve` вместо `--call`. Используйте отдельную папку для экспортов и перечислите только те файлы, которые разрешено открыть клиенту.
+
+```sh
+PY="$(command -v python3)"
+codex mcp add codesys-plcopen -- "$PY" -IB "$PWD/codesys_mcp.py" \
+  --root "$PWD/examples" --share A=v1.xml --share B=v2.xml --serve
+codex mcp list
+```
+
+Указывайте абсолютные пути: клиент может запускать сервер из другой папки. Чтобы отключить сервер от Codex, выполните `codex mcp remove codesys-plcopen` и перезапустите сессию. Настройки для VS Code и других клиентов, а также отзыв доступа к экспорту описаны в [руководстве по подключению](docs/clients.md).
+
+## Команды MCP
+
+| Инструмент | Что показывает | Параметры |
+| --- | --- | --- |
+| `codesys_catalog` | Доступные экспорты и полноту их разбора | Без параметров |
+| `codesys_outline` | POU, переменные, типы, поля, члены перечислений и глобальные списки | `project` |
+| `codesys_diff` | Добавленные, удалённые и изменённые декларации | `before`, `after` |
+
+Для списка и сравнения доступны фильтры и разбиение на страницы. Это **частичный структурный индекс**: прежде чем делать выводы, проверьте объём экспорта, полноту разбора и предупреждения. Совпадение индексов не гарантирует, что нативные проекты ведут себя одинаково. Если изменилось только тело POU, могут поменяться оба отпечатка POU. Для вывода об интерфейсе сверяйте объявления переменных и тип результата.
+
+### Ограничения
+
+- Не открывает нативные `.project`, `.projectarchive` и `.export`.
+- Не запускает IDE, SDK и код ST; не компилирует проект, не моделирует его работу и не проверяет зависимости библиотек или конфигурацию оборудования.
+- Не ищет ПЛК, не подключается к контроллерам, не меняет их состояние и не слушает сетевые порты.
+- Не возвращает исходные XML и ST, пути в файловой системе и содержимое других файлов.
+
+**Клиент получает имена проектов, символы, типы, значения перечислений, метаданные и отпечатки.** Сервер работает локально, но клиент может передать результаты облачной модели. Предоставляйте только разрешённые данные. При замене XML или отзыве доступа остановите запущенный сервер.
+
+## Совместимость и документация
+
+| Уровень | Поддержка |
+| --- | --- |
+| Экспорт | PLCopen XML TC6 `tc6_0200` и `tc6_0201`, включая известные варианты экспорта Application из CODESYS 3.5; для неподдерживаемых структур выводится ограничение полноты |
+| Сервер | macOS/Linux, CPython 3.12+ с обновлениями безопасности и Expat ≥2.6.0; нативного запуска под Windows нет |
+| MCP | stdio; объявляет 2025-11-25 и согласовывает 2025-06-18, 2025-03-26 и 2024-11-05; без HTTP/SSE |
+| Проверка | Проверки структуры на уровне экспорта; для включённых тестов CODESYS не нужен |
+
+- [Как экспортировать и сравнивать одинаковые части проекта](docs/workflow.md)
+- [Подключение MCP-клиентов](docs/clients.md)
+- [Справочник CLI и инструментов MCP](docs/commands.md)
+- [Безопасность и границы доступа](SECURITY.md)
+- [Как прислать правки через Pull Request](CONTRIBUTING.md) · [Инструкции для ИИ-агентов](AGENTS.md)
+- [Происхождение кода и условия публикации](NOTICE.md) · [История изменений](CHANGELOG.md)
+
+## Локальные проверки
+
+```sh
+python3 -IB tests/check.py
+python3 -IB tests/check_vendor_application.py
+python3 -IB tests/check_stdio.py
+```
+
+Тесты используют синтетические примеры и запускают реальный процесс MCP через stdio. IDE, сеть и ПЛК не нужны. [Дополнительная проверка через Python MCP SDK](CONTRIBUTING.md#optional-client-check) использует тот же способ запуска.
+
+<details>
+<summary>English documentation</summary>
+
 **Review PLC changes offline, before opening a controller session.**
 
 Compare two CODESYS 3.5 PLCopen XML exports in an MCP client or on the command line. See which declarations changed, and whether a POU body has a different fingerprint, without returning the program body to the client.
 
-`local stdio` · `read-only` · `Python standard library` · source-visible · [По-русски](docs/ru.md)
+`local stdio` · `read-only` · `Python standard library` · source-visible
 
 ```mermaid
 flowchart LR
@@ -46,7 +132,7 @@ Use absolute paths so the host can start the server from another directory. To d
 | `codesys_outline` | What POUs, variables, data types, fields, enum members, or globals were indexed? | `project` |
 | `codesys_diff` | Which indexed declarations were added, removed, or changed? | `before`, `after` |
 
-Both outline and diff support filters and paging. The result is a **partial structural index**. Always check the export scope, coverage, and warnings before interpreting the result. Unchanged indexed declarations do not imply that two native projects or their behavior are identical.
+Both outline and diff support filters and paging. The result is a **partial structural index**. Always check the export scope, coverage, and warnings before interpreting the result. Unchanged indexed declarations do not imply that two native projects or their behavior are identical. A body-only edit can change both POU fingerprints. Check variable declarations and the return type before reporting an interface change.
 
 ### What it intentionally does not do
 
@@ -82,3 +168,5 @@ python3 -IB tests/check_stdio.py
 ```
 
 The test files use synthetic data, start the actual stdio process, and require no IDE, network, or PLC. An [optional Python MCP SDK check](CONTRIBUTING.md#optional-client-check) runs against the same entry point.
+
+</details>

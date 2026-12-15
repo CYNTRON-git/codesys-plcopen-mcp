@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Named global variable lists are indexed separately in each supported configuration, resource or application scope. A true duplicate in the same scope still fails closed.
+- The declaration profile is now `tc6-outline-v2`. Project-level and anonymous GVL keys are unchanged; recompute cached v1 outlines/diffs to use scoped named keys.
+
 ## 0.1.0
 
 - Initial standalone release of the offline PLCopen XML CLI and local MCP server.

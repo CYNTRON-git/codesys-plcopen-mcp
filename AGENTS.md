@@ -9,3 +9,5 @@
 - Maintain a dependency-free runtime. New stdio tools, parser features, and vendor envelopes need explicit design/review and regression tests; preserve fail-closed paths, immutable snapshots, and output bounds.
 - Do not change the main client's settings, publish artifacts, or contact a controller unless a separate authorized workflow specifically requires it.
 - Submit public changes from a topic branch in your fork via a pull request. Never push to upstream `main` or merge without maintainer approval.
+
+- Write maintainer PR descriptions and GitHub review/status comments in Russian first. Put the equivalent English translation in a collapsed `<details><summary>English translation</summary>` block. Keep commands, paths, and evidence labels literal.
