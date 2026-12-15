@@ -1,0 +1,334 @@
+"""Local regression suite. No project, network, installed IDE or MCP SDK needed."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from importlib import import_module
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+server = import_module("codesys_mcp")
+plc = import_module("plcopen")
+
+EXAMPLES = ROOT / "examples"
+V1 = (EXAMPLES / "v1.xml").read_bytes()
+V2 = (EXAMPLES / "v2.xml").read_bytes()
+
+
+def index(data):
+    xml = plc.parse(data)
+    return plc.Index(xml).build(xml, data)
+
+
+class Project(unittest.TestCase):
+    def setUp(self):
+        self.snap = plc.load(EXAMPLES, ["A=v1.xml", "B=v2.xml"])
+
+    def test_metadata(self):
+        first = server.call(self.snap, "codesys_catalog", {})["projects"][0]
+        self.assertEqual(first["project_name"], "Demo")
+        self.assertEqual(first["sha256"], plc.sha(V1))
+        self.assertEqual(first["counts"]["field"], 2)
+
+    def test_tc6_0200(self):
+        old = index(V1.replace(b"tc6_0201", b"tc6_0200"))
+        self.assertEqual(old.rows["pou:sample"]["pou_type"], "functionBlock")
+
+    def test_structure(self):
+        rows = self.snap["A"].rows
+        self.assertEqual(rows["type:meter/struct:samples"]["type"], "ARRAY[0..3] OF INT")
+        self.assertEqual(rows["pou:sample/inputvars:source"]["type"], "Meter")
+        self.assertEqual(rows["pou:sample"]["languages"], ["ST"])
+
+    def test_cyrillic(self):
+        value = "Датчик"
+        snap = index(V1.replace(b"Meter", value.encode()))
+        self.assertEqual(snap.rows["type:датчик"]["type"], "STRUCT")
+
+    def test_enums_return_type(self):
+        enum = b'<dataType name="Mode"><baseType><enum><values><value name="Off" value="0"/></values></enum></baseType></dataType>'
+        edited = V1.replace(b"</dataTypes>", enum + b"</dataTypes>").replace(
+            b'="functionBlock"', b'="function"'
+        )
+        edited = edited.replace(b"<interface>", b"<interface><returnType><BOOL/></returnType>")
+        rows = index(edited).rows
+        self.assertEqual(rows["type:mode/member:off"]["explicit_value"], "0")
+        self.assertEqual(rows["pou:sample"]["return_type"], "BOOL")
+
+    def test_vendor_globals(self):
+        gvl = b'<addData><data name="http://www.3s-software.com/plcopenxml/globalvars" handleUnknown="implementation"><globalVars name="GVL"><variable name="v"><type><REAL/></type></variable></globalVars></data></addData>'
+        snap = index(V1.replace(b"</project>", gvl + b"</project>"))
+        self.assertIn("vendor_extensions_not_interpreted", snap.info["warnings"])
+        self.assertEqual(snap.rows["global:gvl/globalvars:v"]["type"], "REAL")
+
+    def test_vendor_pou(self):
+        extra = b'<addData><data name="http://www.3s-software.com/plcopenxml/pou" handleUnknown="implementation"><pou name="Another" pouType="program"/></data></addData>'
+        snap = index(V1.replace(b"</project>", extra + b"</project>"))
+        self.assertIn("vendor_declaration_envelope", snap.info["warnings"])
+        self.assertIn("pou:another", snap.rows)
+
+    def test_unknown_payload(self):
+        extra = b'<addData><data name="urn:other" handleUnknown="discard"><globalVars name="Unknown"/></data></addData>'
+        snap = index(V1.replace(b"</project>", extra + b"</project>"))
+        self.assertIn("nonstandard_declarations_omitted", snap.info["warnings"])
+        self.assertNotIn("global:unknown", snap.rows)
+
+    def test_multiple_bodies(self):
+        data = V1.replace(b"</body>", b"</body><body><FBD/></body>")
+        self.assertEqual(index(data).rows["pou:sample"]["languages"], ["ST", "FBD"])
+
+    def test_unnamed_globals(self):
+        group = b'<globalVars nonpersistent="true"><variable name="v"><type><REAL/></type></variable></globalVars>'
+        both = (
+            b'<configurations><configuration name="Demo">'
+            + group
+            + group
+            + b"</configuration></configurations>"
+        )
+        original = V1.replace(b"<configurations/>", both)
+        snap = index(original)
+        self.assertIn("anonymous_global_ordinal", snap.info["warnings"])
+        self.assertIn("global:/configuration:demo/#2", snap.rows)
+        item = snap.rows["global:/configuration:demo/#1/globalvars:v"]
+        self.assertEqual(item["qualifiers"], {"nonpersistent": "true"})
+        changed = index(original.replace(b"<REAL/>", b"<LREAL/>", 1))
+        self.assertEqual(len(list(server.compare(snap, changed))), 2)
+
+    def test_global_scope_in_interface(self):
+        group = b'<globalVars name="Internal"><variable name="flag"><type><BOOL/></type></variable></globalVars>'
+        snap = index(V1.replace(b"</interface>", group + b"</interface>"))
+        self.assertNotIn("global:internal", snap.rows)
+        self.assertIn("pou:sample/globalvars:flag", snap.rows)
+        self.assertFalse(snap.info["warnings"])
+
+    def test_no_source(self):
+        out = server.call(self.snap, "codesys_outline", {"project": "A"})
+        text = json.dumps(out)
+        self.assertNotIn("Value :=", text)
+        self.assertNotIn("v1.xml", text)
+        self.assertEqual(out["native_build"], "NOT_RUN")
+
+    def test_diff(self):
+        args = {"before": "A", "after": "B"}
+        out = server.call(self.snap, "codesys_diff", args)
+        self.assertEqual(out["total"], 4)
+        self.assertFalse(out["bytes_equal"])
+        self.assertEqual({row["change"] for row in out["items"]}, {"changed"})
+        self.assertEqual(out, server.call(self.snap, "codesys_diff", args))
+
+    def test_removed_added(self):
+        snap = {"a": index(V1), "b": index(V1.replace(b'="Value"', b'="Reading"'))}
+        out = server.call(
+            snap, "codesys_diff", {"before": "a", "after": "b", "section": "variable"}
+        )
+        self.assertEqual({row["change"] for row in out["items"]}, {"added", "removed"})
+
+    def test_distinguish_metadata(self):
+        snap = {"a": index(V1), "b": index(V1.replace(b"Demo", b"Demo2"))}
+        out = server.call(snap, "codesys_diff", {"before": "a", "after": "b"})
+        self.assertEqual(out["total"], 0)
+        self.assertFalse(out["bytes_equal"])
+
+    def test_same(self):
+        out = server.call(self.snap, "codesys_diff", {"before": "A", "after": "A"})
+        self.assertTrue(out["bytes_equal"])
+        self.assertEqual(out["total"], 0)
+
+    def test_pagination(self):
+        args = {"project": "A", "section": "field", "limit": 1}
+        first = server.call(self.snap, "codesys_outline", args)
+        second = server.call(self.snap, "codesys_outline", {**args, "offset": first["next_offset"]})
+        self.assertNotEqual(first["items"], second["items"])
+        self.assertIsNone(second["next_offset"])
+
+    def test_bad_arguments(self):
+        for args in (
+            {"project": "../demo"},
+            {"project": "A", "root": "examples"},
+            {"project": "A", "limit": True},
+            {"project": "A", "offset": -1},
+            {"project": "A", "section": []},
+            {},
+            [],
+            None,
+        ):
+            with self.subTest(args=args), self.assertRaises(plc.Rejected):
+                server.call(self.snap, "codesys_outline", args)
+
+    def test_ambiguity(self):
+        variant = V1.replace(b'="Valid"', b'="samples"')
+        with self.assertRaisesRegex(plc.Rejected, "ambiguous_symbol"):
+            index(variant)
+
+    def test_unsupported(self):
+        for data in (b"<project/>", b"<foo>", b"PK", V1.replace(b"<types>", b"<types/><types>")):
+            with self.subTest(prefix=data[:12]), self.assertRaises(plc.Rejected):
+                index(data)
+
+    def test_active_xml(self):
+        for content in (
+            b'<!DOCTYPE project [<!ENTITY x "x">]>',
+            b'<!DOCTYPE project SYSTEM "urn:fixture">',
+            b'<?xml-stylesheet type="text/xsl" href="style.xsl"?>',
+            b'<xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="demo.xml"/>',
+            b'<extra xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:fixture"/>',
+            b'<extra xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="demo.xml"/>',
+        ):
+            token = b"<project " if content.startswith((b"<!", b"<?")) else b"<types>"
+            with (
+                self.subTest(token=content),
+                self.assertRaisesRegex(plc.Rejected, "external_or_active_xml"),
+            ):
+                index(V1.replace(token, content + token))
+
+    def test_utf8(self):
+        self.assertEqual(index(b"\xef\xbb\xbf" + V1).rows, self.snap["A"].rows)
+        for data in (V1.decode().encode("utf-16"), V1.replace(b"utf-8", b"iso-8859-1")):
+            with self.assertRaisesRegex(plc.Rejected, "expected_utf8"):
+                index(data)
+
+    def test_limits(self):
+        for name in ("MAX_FILE", "MAX_ROWS", "MAX_DEPTH", "MAX_NODES"):
+            with patch.object(plc, name, 1), self.assertRaises(plc.Rejected):
+                index(V1)
+        with (
+            patch.object(plc, "MAX_TOTAL", len(V1)),
+            self.assertRaisesRegex(plc.Rejected, "snapshot_budget"),
+        ):
+            plc.load(EXAMPLES, ["x=v1.xml", "y=v2.xml"])
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.fixture = self.root / "t.xml"
+        self.fixture.write_bytes(V1)
+
+    def test_snapshot_immutable(self):
+        snap = plc.load(self.root, ["one=t.xml"])
+        self.fixture.write_bytes(V2)
+        out = server.call(snap, "codesys_catalog", {})["projects"][0]
+        self.assertEqual(out["sha256"], plc.sha(V1))
+        self.assertEqual(self.fixture.read_bytes(), V2)
+
+    def test_traversal(self):
+        for path in (
+            "../t.xml",
+            "./t.xml",
+            "/t.xml",
+            "a//t.xml",
+            "t.project",
+            "z:\\a.xml",
+            "a/../t.xml",
+        ):
+            with self.subTest(path=path), self.assertRaises(plc.Rejected):
+                plc.load(self.root, ["one=" + path])
+
+    def test_duplicate_alias(self):
+        with self.assertRaisesRegex(plc.Rejected, "invalid_share"):
+            plc.load(self.root, ["A=t.xml", "A=t.xml"])
+
+    def test_special_files(self):
+        (self.root / "link.xml").symlink_to(self.fixture)
+        (self.root / "alias").symlink_to(self.root, target_is_directory=True)
+        os.mkfifo(self.root / "pipe.xml")
+        os.link(self.fixture, self.root / "second.xml")
+        for path in ("link.xml", "alias/t.xml", "pipe.xml", "second.xml"):
+            with self.subTest(path=path), self.assertRaises((plc.Rejected, OSError)):
+                plc.load(self.root, ["one=" + path])
+
+    def test_cli_no_paths_on_error(self):
+        command = [
+            sys.executable,
+            "-IB",
+            str(ROOT / "codesys_mcp.py"),
+            "--root",
+            str(self.root),
+            "--share",
+            "one=unshared.xml",
+            "--call",
+            "codesys_catalog",
+        ]
+        task = subprocess.run(command, timeout=5, capture_output=True, check=False)
+        self.assertEqual(task.returncode, 2)
+        self.assertEqual(task.stdout, b"")
+        self.assertNotIn(b"unshared", task.stderr)
+
+
+class Stdio(unittest.TestCase):
+    def invoke(self, lines):
+        source = io.BytesIO(
+            b"\n".join(
+                line if isinstance(line, bytes) else json.dumps({"jsonrpc": "2.0", **line}).encode()
+                for line in lines
+            )
+            + b"\n"
+        )
+        sink = io.BytesIO()
+        server.serve(plc.load(EXAMPLES, ["a=v1.xml"]), source, sink)
+        return [json.loads(line) for line in sink.getvalue().splitlines()]
+
+    def test_lifecycle(self):
+        replies = self.invoke(
+            [
+                {"id": 0, "method": "tools/list"},
+                {
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "local", "version": "1"},
+                    },
+                },
+                {"method": "notifications/initialized"},
+                {"id": 2, "method": "tools/list"},
+                {
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "codesys_outline", "arguments": {"project": "a"}},
+                },
+                {
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "codesys_outline", "arguments": {"project": "b"}},
+                },
+                {"id": 5, "method": "tools/call", "params": {"name": "other"}},
+            ]
+        )
+        self.assertEqual([r["id"] for r in replies], list(range(6)))
+        self.assertIn("error", replies[0])
+        self.assertEqual(replies[1]["result"]["protocolVersion"], "2025-06-18")
+        self.assertTrue(
+            all(tool["annotations"]["readOnlyHint"] for tool in replies[2]["result"]["tools"])
+        )
+        self.assertFalse(replies[3]["result"]["isError"])
+        self.assertTrue(replies[4]["result"]["isError"])
+        self.assertEqual(replies[5]["error"]["code"], -32602)
+
+    def test_frame_limits_recovery(self):
+        replies = self.invoke(
+            [
+                b"!" * (server.MAX_REQUEST + 1),
+                b"{bad",
+                b'{"a":1,"a":2}',
+                b'{"id":NaN}',
+                b"\xff",
+                b"[]",
+                {"id": 9, "method": "ping"},
+            ]
+        )
+        self.assertTrue(all("error" in reply for reply in replies[:-1]))
+        self.assertEqual(replies[-1]["result"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()
