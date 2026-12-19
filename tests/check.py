@@ -282,6 +282,85 @@ class Project(unittest.TestCase):
             plc.load(EXAMPLES, ["x=v1.xml", "y=v2.xml"])
 
 
+class AddressMap(unittest.TestCase):
+    def query(self, data, mode="byte", **options):
+        return server.call({"A": index(data)}, "codesys_address_map",
+                           {"project": "A", "addressing": mode, **options})
+
+    def test_mixed_gvl_mirror_and_pou_share_application_address_space(self):
+        data = (ROOT / "tests/fixtures/vendor-app-v1.xml").read_bytes()
+        data = data.replace(b'name="Limit"', b'name="Limit" address="%IW1"')
+        data = data.replace(b'name="Count"', b'name="Count" address="%iw001"')
+        out = self.query(data)
+        self.assertEqual(out["total"], 2)
+        self.assertEqual(out["overlapping_addresses"], 2)
+        for row in out["items"]:
+            self.assertEqual(row["owner"], "application:Application")
+            self.assertEqual(row["address"], "%IW1")
+            self.assertEqual(row["overlap_count"], 1)
+        self.assertNotIn("Count :=", json.dumps(out))
+
+    def test_range_sweep_counts_direct_peers_and_touching_boundaries(self):
+        # Repeated bits, one encompassing DWORD, adjacent bytes and a BOOL
+        # at a word address. Verify each witness against a simple bit-set oracle.
+        ranges = [
+            ("%MD0", "DWORD", 0, 32), ("%MW2", "BOOL", 32, 8),
+            ("%MB5", "USINT", 40, 8), ("%M3.7", "BOOL", 31, 1),
+            ("%MX3.7", "BOOL", 31, 1), ("%MB0", "SINT", 0, 8),
+            ("%MW0", "UINT", 0, 16), ("%MB1", "BYTE", 8, 8),
+        ]
+        xml = "".join(
+            f'<variable name="v{i}" address="{addr}"><type><{scalar}/></type></variable>'
+            for i, (addr, scalar, _, _) in enumerate(ranges)
+        )
+        expected = {f"pou:Sample/localVars:v{i}": set(range(pos, pos + width))
+                    for i, (_, _, pos, width) in enumerate(ranges)}
+        data = V1.replace(b"</interface>", f"<localVars>{xml}</localVars></interface>".encode())
+        out = self.query(data)
+        self.assertEqual(out["total"], len(expected))
+        for row in out["items"]:
+            key = row["key"]
+            peers = {k for k, bits in expected.items() if k != key and bits & expected[key]}
+            self.assertEqual(row["overlap_count"], len(peers))
+            if peers:
+                self.assertIn(row["example_overlap_key"], peers)
+            else:
+                self.assertNotIn("example_overlap_key", row)
+
+    def test_no_explicit_addresses_and_partial_declaration_coverage(self):
+        out = self.query(V1)
+        self.assertEqual(out["address_status"], "INCOMPLETE")
+        self.assertIsNone(out["total"])
+        self.assertEqual(out["explicit_addresses"], 0)
+        partial = V1.replace(b'name="Value"', b'name="Value" address="%QW0"')
+        partial = partial.replace(b"</interface>", b"<unknown/></interface>")
+        out = self.query(partial)
+        self.assertEqual(out["indexed_total"], 1)
+        self.assertEqual(out["unresolved_addresses"], 0)
+        self.assertIsNone(out["total"])
+        self.assertIn("partial_interface", out["project"]["warnings"])
+
+    def test_unresolved_omits_arbitrary_text_and_does_not_claim_no_overlaps(self):
+        variables = """
+            <variable name="Auto" address="%I*"><type><INT/></type></variable>
+            <variable name="Meta" address="private-marker"><type><BOOL/></type></variable>
+            <variable name="Target" address="%IW2.5.7.1"><type><WORD/></type></variable>
+            <variable name="Alias" address="%QW1"><type><derived name="WORD"/></type></variable>
+            <variable name="Width" address="%MD0"><type><INT/></type></variable>
+            <variable name="Bit" address="%QX0.15"><type><BOOL/></type></variable>
+        """
+        data = V1.replace(b"</interface>", f"<localVars>{variables}</localVars></interface>".encode())
+        out = self.query(data)
+        self.assertEqual(out["unresolved_addresses"], 6)
+        self.assertTrue(all("unresolved" in r and "overlap_count" not in r for r in out["items"]))
+        self.assertNotIn("private-marker", json.dumps(out))
+        self.assertEqual(self.query(data, "word")["unresolved_addresses"], 5)
+        out = self.query(data, overlaps_only=True)
+        self.assertEqual(out["items"], [])
+        self.assertIsNone(out["total"])
+        self.assertEqual(out["unresolved_addresses"], 6)
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

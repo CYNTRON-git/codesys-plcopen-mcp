@@ -21,10 +21,27 @@ python3 -IB codesys_mcp.py --root DIRECTORY --share ID=RELATIVE.xml [--share ID=
 | `codesys_outline` | `project` | `items`: rows with stable declaration keys, kind, ordinal where relevant, types, qualifiers and fingerprints |
 | `codesys_diff` | `before`, `after` | `items`: added/removed/changed rows with before/after; `bytes_equal`, `comparison_status`, `indexed_total` |
 | `codesys_review` | `before`, `after` | Compact indexed counts by kind and change, separate POU component counts, snapshot coverage and warnings |
+| `codesys_address_map` | `project`, `addressing` | Explicit IEC addresses, unresolved declarations and possible overlaps within each indexed owner and area |
 
 Outline and diff optionally accept `section` in `pou`, `variable`, `type`, `field`, `member`, or `global`; nonnegative `offset` ≤24,000 (default 0); and `limit` 1–50 (default 25). A page may be shorter because of its size cap. Pass `next_offset` to continue until it is null. Unknown arguments are rejected. Compare the result's linked snapshot SHA-256 across pages.
 
 In MCP, a successful tool call has `isError: false` and its result is JSON in `content[0].text`. `isError: true` contains an error code rather than an empty success. JSON-RPC framing/handshake errors are separate. All successful tool results carry `scope: SOURCE` and `native_build: NOT_RUN`.
+
+### Explicit IEC address map
+
+```sh
+python3 -IB codesys_mcp.py --root examples --share IO=addresses.xml \
+  --call codesys_address_map --arguments '{"project":"IO","addressing":"byte","overlaps_only":true}'
+```
+
+Set `addressing` explicitly from the target's [CODESYS addressing mode](https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_operands_addresses.html). Bit addresses use `byte` (8 bits per position) or `word` (16 bits per position). This selection does not affect the other widths. In this synthetic example `%QX2.3` starts at bit 19 or 35, respectively. Only bit 19 overlaps `%QW1` (bits 16–31). Both modes report `%MD0` overlapping `%MB3` in the same resource. These can be intentional aliases.
+
+The map reads the `address` attribute on indexed POU and global variables. It compares declarations only within one owner (project, application, configuration or resource) and memory area (`I`, `Q`, `M`). It does not follow instantiation, resolve cross-owner aliases, expand structure fields, parse ST expressions or consult device configuration. Review the full device tree separately.
+
+- Bit forms accept a `BOOL` with a position and bit number, e.g. `%IX2.3` or `%I2.3`. The bit number must be below the selected unit size. `B`, `W`, `D` use zero-based units of 8, 16, 32 bits respectively. The supported scalar groups are `BYTE/SINT/USINT`, `WORD/INT/UINT` and `DWORD/DINT/UDINT/REAL`. A [BOOL without an explicit bit](https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_at_declaration.html) occupies one byte. Decimal positions accept up to nine digits and bit numbers up to two.
+- Recognized rows include a normalized `address`, its `start_bit`, `width_bits`, and `overlap_count`. The count includes each other resolved declaration intersecting this range once, even outside the returned page. `example_overlap_key` identifies one such declaration when any exist.
+- Unsupported syntax (including wildcards and hierarchical positions), unknown types and unsupported widths yield an `unresolved` reason. Unrecognized address text is withheld. `address_status` is `INCOMPLETE` and `total` is null if any address is unresolved, the declaration index is incomplete or no explicit addresses are present. `SUPPORTED_ONLY` covers the supported subset. An empty list cannot establish that a device has no mappings or aliases.
+- `explicit_addresses`, `unresolved_addresses` and `overlapping_addresses` count declarations across the snapshot before filtering. The optional Boolean `overlaps_only` (default false) keeps only resolved rows with a positive count. `indexed_total` counts selected rows before paging. Use `offset` and `limit` as above, keeping the alias, hash, addressing mode and filter fixed. `section` is unavailable for this tool.
 
 ### Compact change review
 

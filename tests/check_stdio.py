@@ -89,7 +89,7 @@ class StdioProcess(unittest.TestCase):
         tools = replies[2]["result"]["tools"]
         self.assertEqual(
             [x["name"] for x in tools],
-            ["codesys_catalog", "codesys_outline", "codesys_diff", "codesys_review"],
+            ["codesys_catalog", "codesys_outline", "codesys_diff", "codesys_review", "codesys_address_map"],
         )
         for tool in tools:
             self.assertTrue(tool["annotations"]["readOnlyHint"])
@@ -160,6 +160,41 @@ class StdioProcess(unittest.TestCase):
         output = json.dumps(replies)
         for disallowed in ("Count :=", "vendor-app-v1.xml", str(root)):
             self.assertNotIn(disallowed, output)
+
+    def test_address_map_cli_and_stdio(self):
+        tool = "codesys_address_map"
+        args = {"project": "IO", "addressing": "byte", "overlaps_only": True, "limit": 2}
+        replies = self.invoke([
+            init(), READY, frame("ping", 2), frame("tools/list", 3),
+            call(4, tool, args),
+            call(5, tool, {**args, "offset": 2}),
+            call(6, tool, {**args, "addressing": "word"}),
+            call(7, tool, {"project": "IO"}),
+            call(8, tool, {**args, "addressing": "auto"}),
+            call(9, tool, {**args, "overlaps_only": 1}),
+            call(10, tool, {**args, "project": "unknown"}),
+            call(11, tool, {**args, "section": "pou"}),
+            call(12, tool, {**args, "path": "addresses.xml"}),
+        ], shares=("IO=addresses.xml",))
+        self.assertEqual(replies[1]["result"], {})
+        schema = next(t["inputSchema"] for t in replies[2]["result"]["tools"] if t["name"] == tool)
+        self.assertEqual(schema["required"], ["project", "addressing"])
+        first, last, word = map(self.tool_payload, replies[3:6])
+        self.assertEqual(first["project"]["sha256"], last["project"]["sha256"])
+        self.assertEqual(first["explicit_addresses"], 6)
+        self.assertEqual(first["overlapping_addresses"], 4)
+        self.assertEqual(first["next_offset"], 2)
+        self.assertIsNone(last["next_offset"])
+        self.assertEqual([v["address"] for v in first["items"]], ["%MD0", "%MB3"])
+        self.assertEqual([v["address"] for v in last["items"]], ["%QW1", "%QX2.3"])
+        self.assertEqual(word["total"], 2)
+        self.assertEqual(word["items"], first["items"])
+        self.assertTrue(all(r["result"]["isError"] for r in replies[6:]))
+        cli = subprocess.run([*COMMAND, "--root", str(DEMO), "--share", "IO=addresses.xml",
+                              "--call", tool, "--arguments", json.dumps(args)],
+                             timeout=10, capture_output=True, check=True)
+        self.assertEqual(json.loads(cli.stdout), first)
+        self.assertEqual(cli.stderr, b"")
 
     def test_version_negotiation(self):
         for version in ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2099-01-01"):

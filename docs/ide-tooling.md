@@ -10,6 +10,8 @@
 
 ## Что перенесено в наш процесс
 
+В [справочнике Toolkit](https://github.com/kjum4n/codesys-mcp-toolkit/blob/3bf309e6c02b677c82c5fe344d949dedff32153e/docs/reference.md) команды `get_devices` и `device_parameters` показывают привязки каналов через IDE. Для офлайн-проверки мы самостоятельно реализовали [`codesys_address_map`](commands.md#explicit-iec-address-map). Он ищет пересечения явных IEC-адресов в декларациях PLCopen XML. Автоматические назначения и привязки из дерева устройств требуют отдельной сверки.
+
 1. **Снимок до и после.** Работайте на копиях проекта. Экспортируйте одинаковые объекты через [Export PLCopenXML](https://content.helpme-codesys.com/en/CODESYS%20Development%20System/_cds_cmd_export_plcopenxml.html). Запишите версию IDE и параметры экспорта. Для SP14 оценивайте пригодность конкретного экспорта, не обновляйте нативный проект только ради сравнения.
 2. **Короткая сводка, затем детали.** Сначала вызовите `codesys_catalog` и `codesys_review`, проверьте хеши, области экспорта и предупреждения. Затем через `codesys_diff` откройте нужные строки. Если изменился только отпечаток тела POU, не называйте это изменением интерфейса или поведения.
 3. **Согласование с доказательствами.** В PR фиксируйте вердикт по экспорту отдельно от результатов сборки и симуляции. Для приёмки отдельно сверяйте задачи и их циклы, карту I/O, библиотеки, HMI и аварии: офлайн-сводка их не подтверждает. `SOURCE` и `native_build: NOT_RUN` не означают, что проект компилируется или проверен на контроллере. Не добавляйте реальные XML, пути или отчёты в публичный PR.
@@ -20,6 +22,8 @@
 <summary>English translation</summary>
 
 # Review workflow: PLCopen MCP, Toolkit and CODESYS PDE
+
+The [Toolkit reference](https://github.com/kjum4n/codesys-mcp-toolkit/blob/3bf309e6c02b677c82c5fe344d949dedff32153e/docs/reference.md) documents channel bindings via `get_devices` and `device_parameters`. Our independently implemented [`codesys_address_map`](commands.md#explicit-iec-address-map) checks explicit PLCopen declaration addresses for overlaps. Automatic assignments and mappings in the IDE still need separate review.
 
 - **CYNTRON CODESYS PLCopen MCP** reviews explicitly allowlisted PLCopen XML on macOS/Linux. It does not launch an IDE or modify projects.
 - The [community Toolkit](https://github.com/johannesPettersson80/codesys-mcp-toolkit) is [MIT-licensed](https://github.com/johannesPettersson80/codesys-mcp-toolkit/blob/main/LICENSE). Its documentation describes a native Windows IDE session with editing, compilation and built-in simulation; authors list SP21/SP22 tests, not SP14. Consult the current upstream documentation rather than copying old setup commands from the ControlByte tutorial.

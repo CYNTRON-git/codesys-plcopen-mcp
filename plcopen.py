@@ -5,7 +5,9 @@ import json
 import os
 import re
 import stat
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from itertools import groupby
 from types import MappingProxyType
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
@@ -203,6 +205,86 @@ class Snapshot:
     info: dict
     rows: dict
     pou_remainders: dict
+    addresses: tuple
+
+
+# Only simple direct addresses. The first position of a bit address counts
+# bytes or words according to the target's IEC addressing mode.
+DIRECT = re.compile(r"%([IQM])([XBWD]?)([0-9]{1,9})(?:\.([0-9]{1,2}))?", re.ASCII | re.I)
+UNIT = {"B": 8, "W": 16, "D": 32}
+SCALAR_BITS = {
+    "BOOL": 8, "BYTE": 8, "SINT": 8, "USINT": 8,
+    "WORD": 16, "INT": 16, "UINT": 16,
+    "DWORD": 32, "DINT": 32, "UDINT": 32, "REAL": 32,
+}
+
+
+@dataclass(frozen=True)
+class Address:
+    key: str
+    owner: str
+    scalar: str
+    parts: tuple | None
+
+    def resolve(self, addressing):
+        row = {"key": self.key, "owner": self.owner, "address": None}
+        if not self.parts:
+            return {**row, "unresolved": "unsupported_address"}
+        area, size, position, bit = self.parts
+        area, size, position = area.upper(), size.upper() or "X", int(position)
+        if size == "X":
+            unit = 8 if addressing == "byte" else 16
+            if bit is None or int(bit) >= unit:
+                return {**row, "unresolved": "unsupported_bit_position"}
+            start, width = position * unit + int(bit), 1
+            row["address"] = f"%{area}X{position}.{int(bit)}"
+            compatible = self.scalar == "BOOL"
+        else:
+            if bit is not None:
+                return {**row, "unresolved": "unsupported_address"}
+            start, width = position * UNIT[size], SCALAR_BITS.get(self.scalar)
+            row["address"] = f"%{area}{size}{position}"
+            # Even at a word address, a BOOL without an explicit bit occupies one byte.
+            compatible = width == UNIT[size] or self.scalar == "BOOL"
+        if not compatible:
+            return {**row, "unresolved": "unsupported_type_or_width"}
+        return {**row, "area": area, "start_bit": start, "width_bits": width}
+
+
+def address_map(snapshot, addressing):
+    """Count direct intersections in O(n log n) without materializing pairs."""
+    rows = []
+    unresolved = []
+    for entry in snapshot.addresses:
+        row = entry.resolve(addressing)
+        row["type"] = snapshot.rows[entry.key.casefold()]["type"]
+        (unresolved if "unresolved" in row else rows).append(row)
+
+    def space(r):
+        return r["owner"].casefold(), r["area"]
+
+    rows.sort(key=lambda r: (space(r), r["start_bit"], r["key"]))
+    for _, group in groupby(rows, key=space):
+        members = list(group)
+        starts = [r["start_bit"] for r in members]
+        ends = sorted(r["start_bit"] + r["width_bits"] for r in members)
+        furthest, furthest_end = None, -1
+        for i, r in enumerate(members):
+            start = r["start_bit"]
+            end = start + r["width_bits"]
+            # Half-open intervals. Subtract ranges ending before this one
+            # starts, plus the declaration itself.
+            r["overlap_count"] = (
+                bisect_left(starts, end) - bisect_right(ends, start) - 1
+            )
+            if r["overlap_count"]:
+                # A direct witness even when its row is on another page.
+                peer = furthest if furthest_end > start else members[i + 1]
+                r["example_overlap_key"] = peer["key"]
+            if end > furthest_end:
+                furthest, furthest_end = r, end
+    rows.extend(sorted(unresolved, key=lambda r: r["key"]))
+    return rows
 
 
 class Index:
@@ -210,6 +292,7 @@ class Index:
         self.ns = root.tag[: -len("project")]
         self.rows = {}
         self.pou_remainders = {}
+        self.addresses = []
         self.warnings = set()
         self.seen = set()
         self.unnamed = {}
@@ -268,10 +351,17 @@ class Index:
             return label(kind) + ":" + fingerprint(elem)
         return label(kind).upper()
 
-    def variables(self, group, key, kind="variable", level=0):
+    def variables(self, group, key, kind="variable", level=0, *, owner=None):
         for i, var in enumerate(group.findall(self.ns + "variable")):
             path = key + "/" + self.tag(group) + ":" + identifier(var)
-            desc = self.decode_type(self.one(var, "type", True), path, level + 1)
+            container = self.one(var, "type", True)
+            desc = self.decode_type(container, path, level + 1)
+            if owner is not None and "address" in var.attrib:
+                match = DIRECT.fullmatch(var.attrib["address"])
+                # A derived type named WORD must not be treated as a scalar.
+                tag = self.tag(container[0])
+                scalar = tag if tag == desc else ""
+                self.addresses.append(Address(path, owner, scalar, match.groups() if match else None))
             attrs = {
                 k: label(v)
                 for k, v in group.attrib.items()
@@ -302,7 +392,7 @@ class Index:
                 h.update(canonical(["child", fingerprint(child), tail]).encode())
         return h.hexdigest()
 
-    def pou(self, node):
+    def pou(self, node, owner):
         key = "pou:" + identifier(node)
         interface = self.one(node, "interface")
         result = None
@@ -313,7 +403,7 @@ class Index:
             for group in interface:
                 if self.tag(group) in VAR_GROUPS:
                     self.seen.add(group)
-                    self.variables(group, key)
+                    self.variables(group, key, owner=owner)
                 elif self.tag(group) not in {"returnType", "documentation", "addData"}:
                     self.warnings.add("partial_interface")
         bodies = node.findall(self.ns + "body")
@@ -344,7 +434,7 @@ class Index:
     def declaration(self, item, owner="project"):
         self.seen.add(item)
         if self.tag(item) == "pou":
-            self.pou(item)
+            self.pou(item, owner)
         elif self.tag(item) == "dataType":
             key = "type:" + identifier(item)
             desc = self.decode_type(self.one(item, "baseType", True), key)
@@ -360,10 +450,10 @@ class Index:
                 self.unnamed[owner] = self.unnamed.get(owner, 0) + 1
                 key = f"global:/{owner}/#{self.unnamed[owner]}"
             self.add(key, "global", owner=owner, declaration_sha256=fingerprint(item))
-            if not self.mixed_global_declarations(item, key):
-                self.variables(item, key)
+            if not self.mixed_global_declarations(item, key, owner):
+                self.variables(item, key, owner=owner)
 
-    def mixed_global_declarations(self, item, key):
+    def mixed_global_declarations(self, item, key, owner):
         # CODESYS can wrap disjoint qualifier groups of the same GVL.
         # Read only one explicitly identified, immediate TC6 envelope.
         wrappers = [
@@ -409,7 +499,7 @@ class Index:
         self.warnings.add("vendor_mixed_global_envelope")
         for group in mixed:
             self.seen.add(group)
-            self.variables(group, key)
+            self.variables(group, key, owner=owner)
         return True
 
     def application_envelope(self, root):
@@ -495,6 +585,7 @@ class Index:
             MappingProxyType(info),
             MappingProxyType(self.rows),
             MappingProxyType(self.pou_remainders),
+            tuple(self.addresses),
         )
 
 

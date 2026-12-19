@@ -17,6 +17,7 @@ __pycache__/
 *.xml
 !examples/v1.xml
 !examples/v2.xml
+!examples/addresses.xml
 !tests/fixtures/vendor-app-v1.xml
 !tests/fixtures/vendor-app-v2.xml
 !tests/fixtures/vendor-app-conflict.xml

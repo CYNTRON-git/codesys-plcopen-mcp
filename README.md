@@ -46,8 +46,20 @@ codex mcp list
 | `codesys_outline` | POU, переменные, типы, поля, члены перечислений и глобальные списки | `project` |
 | `codesys_diff` | Добавленные, удалённые и изменённые декларации | `before`, `after` |
 | `codesys_review` | Сводка по изменениям, полноте экспорта и отпечаткам POU без выдачи строк | `before`, `after` |
+| `codesys_address_map` | Явные адреса `%I`, `%Q`, `%M` и возможные пересечения переменных в одной области | `project`, `addressing` |
 
 Для списка и сравнения доступны фильтры и разбиение на страницы. Это **частичный структурный индекс**: прежде чем делать выводы, проверьте объём экспорта, полноту разбора и предупреждения. Совпадение индексов не гарантирует, что нативные проекты ведут себя одинаково. Если изменилось только тело POU, могут поменяться оба отпечатка POU. Для вывода об интерфейсе сверяйте объявления переменных и тип результата.
+
+### Как найти пересечения адресов
+
+```sh
+python3 -IB codesys_mcp.py --root examples --share IO=addresses.xml \
+  --call codesys_address_map --arguments '{"project":"IO","addressing":"byte","overlaps_only":true}'
+```
+
+Учебный пример содержит шесть переменных. В ресурсе A пересекаются `%MD0` и `%MB3`, а при байтовой адресации ещё и `%QW1` и `%QX2.3`. С режимом `word` останется только первая пара. Укажите режим из настроек целевого устройства. Если он неизвестен, сравните оба варианта и отметьте неопределённость.
+
+Проверьте `address_status` и `unresolved_addresses` даже при пустом ответе. Чтобы увидеть пропущенные при расчёте адреса и причины, уберите фильтр `overlaps_only`. [Границы расчёта](docs/commands.md#explicit-iec-address-map) зависят от состава экспорта. Сверяйте найденные совпадения с картой I/O в IDE.
 
 ### Ограничения
 
@@ -56,7 +68,7 @@ codex mcp list
 - Не ищет ПЛК, не подключается к контроллерам, не меняет их состояние и не слушает сетевые порты.
 - Не возвращает исходные XML и ST, пути в файловой системе и содержимое других файлов.
 
-**Клиент получает имена проектов, символы, типы, значения перечислений, метаданные и отпечатки.** Сервер работает локально, но клиент может передать результаты облачной модели. Предоставляйте только разрешённые данные. При замене XML или отзыве доступа остановите запущенный сервер.
+**Клиент получает имена проектов и областей, символы, типы, адреса IEC, значения перечислений, метаданные и отпечатки.** Сервер работает локально, но клиент может передать результаты облачной модели. Предоставляйте только разрешённые данные. При замене XML или отзыве доступа остановите запущенный сервер.
 
 ## Совместимость и документация
 
@@ -105,7 +117,7 @@ flowchart LR
 
 ## Try it in one minute
 
-Download or clone this repository, then open a terminal in its root. Use a currently security-patched CPython on macOS or Linux. The runtime has **no pip dependencies**; the two sample XML files are synthetic.
+Download or clone this repository, then open a terminal in its root. Use a currently security-patched CPython on macOS or Linux. The runtime has **no pip dependencies**. The sample XML files are synthetic.
 
 ```sh
 python3 -IB codesys_mcp.py --root examples --share A=v1.xml --share B=v2.xml \
@@ -135,8 +147,11 @@ Use absolute paths so the host can start the server from another directory. To d
 | `codesys_outline` | What POUs, variables, data types, fields, enum members, or globals were indexed? | `project` |
 | `codesys_diff` | Which indexed declarations were added, removed, or changed? | `before`, `after` |
 | `codesys_review` | What changed in aggregate, how complete is the comparison, and which POU fingerprints changed? | `before`, `after` |
+| `codesys_address_map` | Which explicit `%I`, `%Q` and `%M` addresses might overlap in the same scope? | `project`, `addressing` |
 
 Both outline and diff support filters and paging. The result is a **partial structural index**. Always check the export scope, coverage, and warnings before interpreting the result. Unchanged indexed declarations do not imply that two native projects or their behavior are identical. A body-only edit can change both POU fingerprints. Check variable declarations and the return type before reporting an interface change.
+
+For [address review](docs/commands.md#explicit-iec-address-map), set `addressing` to `byte` or `word` according to the target's bit addressing settings. Inspect `address_status` and `unresolved_addresses` before drawing conclusions. Confirm possible overlaps against the I/O mapping in the IDE.
 
 ### What it intentionally does not do
 
@@ -145,7 +160,7 @@ Both outline and diff support filters and paging. The result is a **partial stru
 - Discover or connect to a PLC, make runtime changes, or offer a network listener.
 - Return raw XML, Structured Text (ST), filesystem paths, or arbitrary other files.
 
-**The client receives project names, symbols, types, enum values, metadata, and fingerprints.** A stdio server is local, but its host may send tool results to an online model. Choose exports according to the host's data handling policy. Stop existing processes when sharing changes.
+**The client receives project and owner names, symbols, types, IEC addresses, enum values, metadata, and fingerprints.** A stdio server is local, but its host may send tool results to an online model. Choose exports according to the host's data handling policy. Stop existing processes when sharing changes.
 
 ## Compatibility and documentation
 

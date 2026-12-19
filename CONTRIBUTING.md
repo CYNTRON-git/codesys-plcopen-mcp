@@ -21,7 +21,7 @@ If the Python MCP SDK is already installed in your isolated test environment:
 /path/to/venv/bin/python -IB tests/sdk_check.py
 ```
 
-This spawns the actual server with the synthetic examples, negotiates the protocol and exercises all four tools and a rejected alias. The SDK is a development check only. No package installation is necessary for the server or CI.
+This spawns the actual server with the synthetic examples, negotiates the protocol and exercises all five tools and a rejected alias. The SDK is a development check only. No package installation is necessary for the server or CI.
 
 ## Before opening a pull request
 
